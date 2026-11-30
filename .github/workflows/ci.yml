@@ -45,6 +45,8 @@ jobs:
           npm test
           npm run build
 
-      - name: Cargo check
+      - name: Cargo check & test
         working-directory: src-tauri
-        run: cargo check --locked || cargo check
+        run: |
+          cargo check
+          cargo test --lib

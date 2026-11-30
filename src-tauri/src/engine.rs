@@ -203,3 +203,25 @@ pub fn validate_browser_cookie_source(browser: &str) -> Option<&'static str> {
         _ => None,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{validate_browser_cookie_source, validate_http_url, validate_proxy_url};
+
+    #[test]
+    fn validates_urls_strictly() {
+        assert!(validate_http_url("https://youtu.be/abc").is_ok());
+        assert!(validate_http_url("http://example.com/v.mp4").is_ok());
+        assert!(validate_http_url("file:///etc/passwd").is_err());
+        assert!(validate_http_url("https://x.com/a\n--exec").is_err());
+    }
+
+    #[test]
+    fn validates_proxies_and_browsers() {
+        assert!(validate_proxy_url("").is_ok());
+        assert!(validate_proxy_url("socks5://127.0.0.1:1080").is_ok());
+        assert!(validate_proxy_url("ftp://127.0.0.1:21").is_err());
+        assert_eq!(validate_browser_cookie_source("Chrome"), Some("chrome"));
+        assert_eq!(validate_browser_cookie_source("unknown"), None);
+    }
+}

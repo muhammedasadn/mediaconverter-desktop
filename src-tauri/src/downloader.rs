@@ -100,14 +100,13 @@ pub async fn start_download(app: AppHandle, req: DownloadRequest) -> Result<(), 
         "--restrict-filenames",
         "--print",
         "after_move:filepath",
-        "-P",
-        &out_dir.to_string_lossy(),
         "-o",
         "%(title).120s.%(ext)s",
     ]);
+    cmd.arg("-P").arg(&out_dir);
 
     if let Some(ff) = ffmpeg.as_deref() {
-        cmd.args(["--ffmpeg-location", &ff.to_string_lossy()]);
+        cmd.arg("--ffmpeg-location").arg(ff);
     }
 
     if req.audio_only {
@@ -274,4 +273,23 @@ fn parse_progress(line: &str) -> Option<(f64, String, String)> {
         .unwrap_or_default();
 
     Some((pct.clamp(0.0, 100.0), speed, eta))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_progress;
+
+    #[test]
+    fn parses_ytdlp_progress_line() {
+        let parsed = parse_progress("[download]  45.2% of   50.00MiB at    3.20MiB/s ETA 00:08");
+        assert_eq!(
+            parsed,
+            Some((45.2, "3.20MiB/s".to_string(), "00:08".to_string()))
+        );
+    }
+
+    #[test]
+    fn ignores_non_progress_lines() {
+        assert_eq!(parse_progress("[Merger] Merging formats into mp4"), None);
+    }
 }
