@@ -93,11 +93,24 @@ pub async fn probe_input(
         "--skip-download",
         "--dump-single-json",
         "--flat-playlist",
+        "--no-check-formats",
+        "--ignore-errors",
         "--compat-options",
         "manifest-filesize-approx",
         "--socket-timeout",
-        "12",
+        "8",
+        "-R",
+        "2",
     ]);
+
+    let is_collection = is_url
+        && (trimmed.contains("list=")
+            || trimmed.contains("/playlist")
+            || trimmed.contains("/channel/")
+            || trimmed.contains("/@"));
+    if is_url && !is_collection {
+        cmd.arg("--no-playlist");
+    }
 
     if !proxy_url.trim().is_empty() {
         cmd.args(["--proxy", proxy_url.trim()]);

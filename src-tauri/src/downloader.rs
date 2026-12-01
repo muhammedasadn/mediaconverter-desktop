@@ -7,6 +7,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::OnceLock;
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Command;
@@ -98,6 +99,17 @@ pub async fn start_download(app: AppHandle, req: DownloadRequest) -> Result<(), 
         "--no-playlist",
         "--no-warnings",
         "--restrict-filenames",
+        "--concurrent-fragments",
+        "8",
+        "--retries",
+        "5",
+        "--fragment-retries",
+        "5",
+        "--buffer-size",
+        "16K",
+        "--socket-timeout",
+        "15",
+        "--no-mtime",
         "--print",
         "after_move:filepath",
         "-o",
@@ -105,8 +117,10 @@ pub async fn start_download(app: AppHandle, req: DownloadRequest) -> Result<(), 
     ]);
     cmd.arg("-P").arg(&out_dir);
 
+    let has_ffmpeg = ffmpeg.is_some();
     if let Some(ff) = ffmpeg.as_deref() {
-        cmd.arg("--ffmpeg-location").arg(ff);
+        let dir = ff.parent().unwrap_or(ff);
+        cmd.arg("--ffmpeg-location").arg(dir);
     }
 
     if req.audio_only {
@@ -114,24 +128,41 @@ pub async fn start_download(app: AppHandle, req: DownloadRequest) -> Result<(), 
             "mp3" | "m4a" | "opus" | "flac" | "wav" => req.audio_format.trim().to_ascii_lowercase(),
             _ => "mp3".to_string(),
         };
-        cmd.args(["-x", "--audio-format", &fmt, "--audio-quality", "0"]);
+        if has_ffmpeg {
+            cmd.args(["-x", "--audio-format", &fmt, "--audio-quality", "0"]);
+        } else if fmt == "m4a" {
+            cmd.args(["-f", "ba[ext=m4a]/ba/b"]);
+        } else {
+            return Err("FFmpeg is required for audio transcoding. Click Install FFmpeg in Settings or Sidebar.".to_string());
+        }
     } else if !req.format_id.trim().is_empty() && req.format_id != "best" {
-        let selector = format!("{}+bestaudio/best", req.format_id.trim());
-        cmd.args(["-f", &selector, "--merge-output-format", "mp4"]);
-    } else {
+        if has_ffmpeg {
+            let selector = format!("{}+bestaudio/best", req.format_id.trim());
+            cmd.args(["-f", &selector, "--merge-output-format", "mp4"]);
+        } else {
+            // Without FFmpeg, fall back cleanly to pre-muxed video+audio instead of crashing in postprocessing.
+            let selector = format!("{}[acodec!=none]/b[ext=mp4]/b", req.format_id.trim());
+            cmd.args(["-f", &selector]);
+        }
+    } else if has_ffmpeg {
         cmd.args(["-f", "bv*+ba/b", "--merge-output-format", "mp4"]);
+    } else {
+        cmd.args(["-f", "b[ext=mp4]/b"]);
     }
 
-    if req.embed_metadata {
+    if has_ffmpeg && req.embed_metadata {
         cmd.arg("--embed-metadata");
     }
-    if req.embed_thumbnail && !matches!(req.audio_format.as_str(), "wav" | "opus") {
+    if has_ffmpeg && req.embed_thumbnail && !matches!(req.audio_format.as_str(), "wav" | "opus") {
         cmd.arg("--embed-thumbnail");
     }
-    if req.sponsor_block {
+    if has_ffmpeg && req.sponsor_block {
         cmd.args(["--sponsorblock-remove", "sponsor,selfpromo"]);
     }
     if !req.trim_range.trim().is_empty() {
+        if !has_ffmpeg {
+            return Err("FFmpeg is required for trimming downloads. Click Install FFmpeg first.".to_string());
+        }
         cmd.args(["--download-sections", req.trim_range.trim()]);
     }
     if !req.proxy_url.trim().is_empty() {
@@ -161,20 +192,24 @@ pub async fn start_download(app: AppHandle, req: DownloadRequest) -> Result<(), 
         let mut saved_path: Option<String> = None;
         if let Some(out) = stdout {
             let mut reader = BufReader::new(out).lines();
+            let mut last_emit = Instant::now() - Duration::from_secs(1);
             while let Ok(Some(line)) = reader.next_line().await {
                 if let Some((pct, speed, eta)) = parse_progress(&line) {
-                    let _ = app_clone.emit(
-                        "download-progress",
-                        DownloadProgressEvent {
-                            id: id_clone.clone(),
-                            percent: pct,
-                            speed,
-                            eta,
-                            status: "downloading".to_string(),
-                            file_path: None,
-                            error: None,
-                        },
-                    );
+                    if last_emit.elapsed() >= Duration::from_millis(150) || pct >= 99.5 {
+                        last_emit = Instant::now();
+                        let _ = app_clone.emit(
+                            "download-progress",
+                            DownloadProgressEvent {
+                                id: id_clone.clone(),
+                                percent: pct,
+                                speed,
+                                eta,
+                                status: "downloading".to_string(),
+                                file_path: None,
+                                error: None,
+                            },
+                        );
+                    }
                 } else if line.contains("[Merger]") || line.contains("[ExtractAudio]") {
                     let _ = app_clone.emit(
                         "download-progress",

@@ -1,7 +1,7 @@
 {
   "name": "mediaconverter-desktop",
   "private": true,
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Fast, private, cross-platform desktop media downloader & offline FFmpeg converter powered by Tauri v2, yt-dlp, and FFmpeg.",
   "type": "module",
   "scripts": {

@@ -1,7 +1,9 @@
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use tauri::{AppHandle, Manager};
+use std::sync::OnceLock;
+use std::time::{Duration, Instant};
+use tauri::{AppHandle, Emitter, Manager};
 use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
 
@@ -15,6 +17,30 @@ pub struct EngineStatus {
     pub ffmpeg_version: Option<String>,
     pub ffmpeg_path: Option<String>,
     pub bin_dir: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EngineInstallProgress {
+    pub engine: String,
+    pub percent: f64,
+    pub status: String,
+}
+
+fn shared_client() -> Result<&'static reqwest::Client, String> {
+    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+    if let Some(c) = CLIENT.get() {
+        return Ok(c);
+    }
+    let built = reqwest::Client::builder()
+        .user_agent("MediaConverter-Desktop/1.1")
+        .connect_timeout(Duration::from_secs(15))
+        .pool_max_idle_per_host(4)
+        .tcp_nodelay(true)
+        .build()
+        .map_err(|e| format!("HTTP client error: {e}"))?;
+    let _ = CLIENT.set(built);
+    Ok(CLIENT.get().expect("client initialized"))
 }
 
 #[cfg(target_os = "windows")]
@@ -44,14 +70,40 @@ fn exe_name(base: &str) -> String {
     }
 }
 
+fn extra_search_dirs() -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    #[cfg(target_os = "windows")]
+    {
+        if let Ok(local) = std::env::var("LOCALAPPDATA") {
+            dirs.push(PathBuf::from(&local).join("Microsoft").join("WinGet").join("Links"));
+        }
+        if let Ok(profile) = std::env::var("USERPROFILE") {
+            dirs.push(PathBuf::from(profile).join("scoop").join("shims"));
+        }
+        dirs.push(PathBuf::from(r"C:\ProgramData\chocolatey\bin"));
+        dirs.push(PathBuf::from(r"C:\ffmpeg\bin"));
+    }
+    #[cfg(target_os = "macos")]
+    {
+        dirs.push(PathBuf::from("/opt/homebrew/bin"));
+        dirs.push(PathBuf::from("/usr/local/bin"));
+    }
+    #[cfg(target_os = "linux")]
+    {
+        dirs.push(PathBuf::from("/usr/local/bin"));
+        dirs.push(PathBuf::from("/usr/bin"));
+    }
+    dirs
+}
+
 pub fn find_binary(app: &AppHandle, name: &str) -> Option<PathBuf> {
+    let target = exe_name(name);
     if let Ok(dir) = bin_dir(app) {
-        let local = dir.join(exe_name(name));
+        let local = dir.join(&target);
         if local.is_file() {
             return Some(local);
         }
     }
-    let target = exe_name(name);
     if let Some(paths) = std::env::var_os("PATH") {
         for p in std::env::split_paths(&paths) {
             let candidate = p.join(&target);
@@ -60,15 +112,19 @@ pub fn find_binary(app: &AppHandle, name: &str) -> Option<PathBuf> {
             }
         }
     }
+    for dir in extra_search_dirs() {
+        let candidate = dir.join(&target);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
     None
 }
 
 async fn read_version(path: &Path, flag: &str) -> Option<String> {
     let mut cmd = Command::new(path);
     configure_command(&mut cmd);
-    cmd.arg(flag)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
+    cmd.arg(flag).stdout(Stdio::piped()).stderr(Stdio::null());
     let output = cmd.output().await.ok()?;
     if !output.status.success() {
         return None;
@@ -111,6 +167,63 @@ pub async fn get_status(app: &AppHandle) -> Result<EngineStatus, String> {
     })
 }
 
+async fn download_to_path(
+    app: &AppHandle,
+    engine_name: &str,
+    url: &str,
+    dest: &Path,
+) -> Result<(), String> {
+    let client = shared_client()?;
+    let mut resp = client
+        .get(url)
+        .send()
+        .await
+        .map_err(|e| format!("Failed to reach download server: {e}"))?;
+
+    if !resp.status().is_success() {
+        return Err(format!("Download failed with HTTP {}", resp.status()));
+    }
+
+    let total = resp.content_length().unwrap_or(0);
+    let mut file = tokio::fs::File::create(dest)
+        .await
+        .map_err(|e| format!("Cannot create file: {e}"))?;
+
+    let mut done: u64 = 0;
+    let mut last_emit = Instant::now() - Duration::from_secs(1);
+
+    while let Some(chunk) = resp
+        .chunk()
+        .await
+        .map_err(|e| format!("Download interrupted: {e}"))?
+    {
+        file.write_all(&chunk)
+            .await
+            .map_err(|e| format!("Write error: {e}"))?;
+        done += chunk.len() as u64;
+        if last_emit.elapsed() >= Duration::from_millis(150) {
+            last_emit = Instant::now();
+            let pct = if total > 0 {
+                (done as f64 / total as f64) * 90.0
+            } else {
+                10.0
+            };
+            let _ = app.emit(
+                "engine-install-progress",
+                EngineInstallProgress {
+                    engine: engine_name.to_string(),
+                    percent: pct,
+                    status: format!("Downloading {engine_name}..."),
+                },
+            );
+        }
+    }
+    file.flush()
+        .await
+        .map_err(|e| format!("Flush error: {e}"))?;
+    Ok(())
+}
+
 pub async fn download_ytdlp(app: &AppHandle) -> Result<String, String> {
     let dir = bin_dir(app)?;
     let url = if cfg!(target_os = "windows") {
@@ -124,38 +237,7 @@ pub async fn download_ytdlp(app: &AppHandle) -> Result<String, String> {
     let dest = dir.join(exe_name("yt-dlp"));
     let tmp = dir.join(format!("{}.part", exe_name("yt-dlp")));
 
-    let client = reqwest::Client::builder()
-        .user_agent("MediaConverter-Desktop/1.0")
-        .build()
-        .map_err(|e| format!("HTTP client error: {e}"))?;
-
-    let mut resp = client
-        .get(url)
-        .send()
-        .await
-        .map_err(|e| format!("Failed to reach GitHub: {e}"))?;
-
-    if !resp.status().is_success() {
-        return Err(format!("Download failed with HTTP {}", resp.status()));
-    }
-
-    let mut file = tokio::fs::File::create(&tmp)
-        .await
-        .map_err(|e| format!("Cannot write binary: {e}"))?;
-
-    while let Some(chunk) = resp
-        .chunk()
-        .await
-        .map_err(|e| format!("Download interrupted: {e}"))?
-    {
-        file.write_all(&chunk)
-            .await
-            .map_err(|e| format!("Write error: {e}"))?;
-    }
-    file.flush()
-        .await
-        .map_err(|e| format!("Flush error: {e}"))?;
-    drop(file);
+    download_to_path(app, "yt-dlp", url, &tmp).await?;
 
     #[cfg(unix)]
     {
@@ -165,7 +247,135 @@ pub async fn download_ytdlp(app: &AppHandle) -> Result<String, String> {
     }
 
     std::fs::rename(&tmp, &dest).map_err(|e| format!("Failed to finalize yt-dlp: {e}"))?;
+    let _ = app.emit(
+        "engine-install-progress",
+        EngineInstallProgress {
+            engine: "yt-dlp".to_string(),
+            percent: 100.0,
+            status: "yt-dlp ready".to_string(),
+        },
+    );
     Ok(dest.to_string_lossy().to_string())
+}
+
+pub async fn download_ffmpeg(app: &AppHandle) -> Result<String, String> {
+    let dir = bin_dir(app)?;
+    let dest_ffmpeg = dir.join(exe_name("ffmpeg"));
+
+    #[cfg(target_os = "windows")]
+    {
+        let archive = dir.join("ffmpeg-win64.zip.part");
+        let url = "https://github.com/yt-dlp/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip";
+        download_to_path(app, "ffmpeg", url, &archive).await?;
+
+        let _ = app.emit(
+            "engine-install-progress",
+            EngineInstallProgress {
+                engine: "ffmpeg".to_string(),
+                percent: 93.0,
+                status: "Extracting FFmpeg & FFprobe...".to_string(),
+            },
+        );
+
+        let arch_clone = archive.clone();
+        let dir_clone = dir.clone();
+        tokio::task::spawn_blocking(move || extract_ffmpeg_zip(&arch_clone, &dir_clone))
+            .await
+            .map_err(|e| format!("Extract task error: {e}"))??;
+        let _ = std::fs::remove_file(&archive);
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        let archive = dir.join("ffmpeg-linux64.tar.xz.part");
+        let url = "https://github.com/yt-dlp/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-linux64-gpl.tar.xz";
+        download_to_path(app, "ffmpeg", url, &archive).await?;
+
+        let _ = app.emit(
+            "engine-install-progress",
+            EngineInstallProgress {
+                engine: "ffmpeg".to_string(),
+                percent: 93.0,
+                status: "Extracting FFmpeg & FFprobe...".to_string(),
+            },
+        );
+
+        let status = Command::new("tar")
+            .arg("-xJf")
+            .arg(&archive)
+            .arg("-C")
+            .arg(&dir)
+            .args(["--strip-components=2", "--wildcards", "*/bin/ffmpeg", "*/bin/ffprobe"])
+            .status()
+            .await
+            .map_err(|e| format!("tar extract error: {e}"))?;
+        let _ = std::fs::remove_file(&archive);
+        if !status.success() {
+            return Err("Failed to extract FFmpeg archive cleanly".to_string());
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        let _ = (&dir, &dest_ffmpeg);
+        return Err("On macOS, install FFmpeg via Homebrew (`brew install ffmpeg`) and click Refresh.".to_string());
+    }
+
+    if !dest_ffmpeg.is_file() {
+        return Err("FFmpeg binary not found after extraction".to_string());
+    }
+
+    let _ = app.emit(
+        "engine-install-progress",
+        EngineInstallProgress {
+            engine: "ffmpeg".to_string(),
+            percent: 100.0,
+            status: "FFmpeg ready".to_string(),
+        },
+    );
+
+    Ok(dest_ffmpeg.to_string_lossy().to_string())
+}
+
+#[cfg(target_os = "windows")]
+fn extract_ffmpeg_zip(archive_path: &Path, out_dir: &Path) -> Result<(), String> {
+    let file =
+        std::fs::File::open(archive_path).map_err(|e| format!("Open zip failed: {e}"))?;
+    let mut zip =
+        zip::ZipArchive::new(file).map_err(|e| format!("Invalid zip archive: {e}"))?;
+
+    let mut extracted = 0u8;
+    for i in 0..zip.len() {
+        let mut entry = zip
+            .by_index(i)
+            .map_err(|e| format!("Zip read error: {e}"))?;
+        let name = entry.name().replace('\\', "/");
+        let file_name = if name.ends_with("/bin/ffmpeg.exe") {
+            "ffmpeg.exe"
+        } else if name.ends_with("/bin/ffprobe.exe") {
+            "ffprobe.exe"
+        } else {
+            continue;
+        };
+
+        let tmp = out_dir.join(format!("{file_name}.part"));
+        let target = out_dir.join(file_name);
+        {
+            let mut out = std::fs::File::create(&tmp)
+                .map_err(|e| format!("Create {file_name} failed: {e}"))?;
+            std::io::copy(&mut entry, &mut out)
+                .map_err(|e| format!("Extract {file_name} failed: {e}"))?;
+        }
+        let _ = std::fs::rename(&tmp, &target);
+        extracted += 1;
+        if extracted >= 2 {
+            break;
+        }
+    }
+    if extracted == 0 {
+        return Err("ffmpeg.exe not found inside downloaded archive".to_string());
+    }
+    Ok(())
 }
 
 pub fn validate_http_url(url: &str) -> Result<(), String> {

@@ -8,6 +8,12 @@ export interface EngineStatus {
   binDir: string;
 }
 
+export interface EngineInstallProgress {
+  engine: string;
+  percent: number;
+  status: string;
+}
+
 export interface MediaFormatItem {
   formatId: string;
   label: string;

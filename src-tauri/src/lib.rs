@@ -20,6 +20,11 @@ async fn install_ytdlp_engine(app: AppHandle) -> Result<String, String> {
 }
 
 #[tauri::command]
+async fn install_ffmpeg_engine(app: AppHandle) -> Result<String, String> {
+    engine::download_ffmpeg(&app).await
+}
+
+#[tauri::command]
 async fn probe_media(
     app: AppHandle,
     query: String,
@@ -70,6 +75,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_engine_status,
             install_ytdlp_engine,
+            install_ffmpeg_engine,
             probe_media,
             clear_probe_cache,
             start_download_task,

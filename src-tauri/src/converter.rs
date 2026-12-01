@@ -70,7 +70,7 @@ pub async fn convert_local(app: AppHandle, req: ConvertRequest) -> Result<String
         cmd.args(["-to", req.trim_end.trim()]);
     }
     cmd.arg("-i").arg(&input);
-    cmd.args(["-progress", "pipe:1", "-nostats"]);
+    cmd.args(["-threads", "0", "-progress", "pipe:1", "-nostats"]);
 
     let bitrate = match req.bitrate.trim() {
         "128k" | "192k" | "256k" | "320k" => req.bitrate.trim(),
@@ -82,7 +82,7 @@ pub async fn convert_local(app: AppHandle, req: ConvertRequest) -> Result<String
             cmd.args(["-vn", "-c:a", "libmp3lame", "-b:a", bitrate]);
         }
         "m4a" => {
-            cmd.args(["-vn", "-c:a", "aac", "-b:a", bitrate]);
+            cmd.args(["-vn", "-c:a", "aac", "-b:a", bitrate, "-movflags", "+faststart"]);
         }
         "opus" => {
             cmd.args(["-vn", "-c:a", "libopus", "-b:a", bitrate]);
@@ -94,7 +94,7 @@ pub async fn convert_local(app: AppHandle, req: ConvertRequest) -> Result<String
             cmd.args(["-vn", "-c:a", "pcm_s16le"]);
         }
         "mp4" => {
-            cmd.args(["-c:v", "libx264", "-preset", "fast", "-crf", "22", "-c:a", "aac"]);
+            cmd.args(["-c:v", "libx264", "-preset", "fast", "-crf", "22", "-c:a", "aac", "-movflags", "+faststart"]);
         }
         _ => {}
     }

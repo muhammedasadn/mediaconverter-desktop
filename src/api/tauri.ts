@@ -7,6 +7,7 @@ import type {
   ConvertRequest,
   DownloadProgressEvent,
   DownloadRequest,
+  EngineInstallProgress,
   EngineStatus,
   ProbeEntry,
 } from "../types";
@@ -14,6 +15,7 @@ import type {
 export const api = {
   getEngineStatus: () => invoke<EngineStatus>("get_engine_status"),
   installYtdlpEngine: () => invoke<string>("install_ytdlp_engine"),
+  installFfmpegEngine: () => invoke<string>("install_ffmpeg_engine"),
   defaultDownloadDir: () => invoke<string>("default_download_dir"),
   clearProbeCache: () => invoke<void>("clear_probe_cache"),
 
@@ -65,4 +67,7 @@ export const api = {
 
   onConvertProgress: (cb: (event: ConvertProgressEvent) => void): Promise<UnlistenFn> =>
     listen<ConvertProgressEvent>("convert-progress", (e) => cb(e.payload)),
+
+  onEngineInstallProgress: (cb: (event: EngineInstallProgress) => void): Promise<UnlistenFn> =>
+    listen<EngineInstallProgress>("engine-install-progress", (e) => cb(e.payload)),
 };

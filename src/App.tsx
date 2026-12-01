@@ -60,6 +60,8 @@ export default function App() {
   const [settings, setSettings] = useState<DesktopSettings>(loadSettings);
   const [engine, setEngine] = useState<EngineStatus | null>(null);
   const [installingEngine, setInstallingEngine] = useState(false);
+  const [installingFfmpeg, setInstallingFfmpeg] = useState(false);
+  const [engineProgress, setEngineProgress] = useState<{ engine: string; percent: number; status: string } | null>(null);
 
   const [query, setQuery] = useState("");
   const [probing, setProbing] = useState(false);
@@ -118,6 +120,7 @@ export default function App() {
   useEffect(() => {
     let unlistenDownload: (() => void) | undefined;
     let unlistenConvert: (() => void) | undefined;
+    let unlistenEngine: (() => void) | undefined;
     (async () => {
       try {
         unlistenDownload = await api.onDownloadProgress((ev) => {
@@ -152,6 +155,9 @@ export default function App() {
             setConvError(ev.error);
           }
         });
+        unlistenEngine = await api.onEngineInstallProgress((ev) => {
+          setEngineProgress(ev.percent >= 100 ? null : ev);
+        });
       } catch {
         // Ignored outside Tauri
       }
@@ -159,6 +165,7 @@ export default function App() {
     return () => {
       unlistenDownload?.();
       unlistenConvert?.();
+      unlistenEngine?.();
     };
   }, []);
 
@@ -182,6 +189,40 @@ export default function App() {
       showToast(String(e));
     } finally {
       setInstallingEngine(false);
+      setEngineProgress(null);
+    }
+  };
+
+  const handleInstallFfmpeg = async () => {
+    setInstallingFfmpeg(true);
+    try {
+      await api.installFfmpegEngine();
+      await refreshEngine();
+      showToast("FFmpeg & FFprobe installed cleanly");
+    } catch (e) {
+      showToast(String(e));
+    } finally {
+      setInstallingFfmpeg(false);
+      setEngineProgress(null);
+    }
+  };
+
+  const hydrateEntryFormats = async (idx: number, entry: ProbeEntry) => {
+    if (entry.formats.length > 0) return;
+    try {
+      const detailed = await api.probeMedia(
+        entry.url,
+        settings.proxyUrl,
+        settings.browserCookies,
+        false,
+      );
+      if (detailed[0]?.formats?.length) {
+        setResults((prev) =>
+          prev.map((item, i) => (i === idx && item.url === entry.url ? detailed[0] : item)),
+        );
+      }
+    } catch {
+      // Best Quality still downloads directly if full format dump fails.
     }
   };
 
@@ -202,6 +243,9 @@ export default function App() {
       setResults(data);
       setSelectedIndex(0);
       setSelectedFormatId("best");
+      if (data[0]?.formats.length === 0) {
+        void hydrateEntryFormats(0, data[0]);
+      }
     } catch (e) {
       setProbeError(String(e));
     } finally {
@@ -310,7 +354,7 @@ export default function App() {
             </div>
             <div>
               <h1 className="text-base font-semibold tracking-tight">Media Converter</h1>
-              <p className="text-xs text-zinc-400">Desktop Studio · v1.0</p>
+              <p className="text-xs text-zinc-400">Desktop Studio · v1.1</p>
             </div>
           </div>
 
@@ -365,16 +409,39 @@ export default function App() {
           <div className="flex items-center justify-between">
             <span>FFmpeg</span>
             <span className={engine?.ffmpegInstalled ? "text-emerald-400" : "text-amber-400"}>
-              {engine?.ffmpegInstalled ? "Ready" : "Missing on PATH"}
+              {engine?.ffmpegInstalled ? "Ready" : "Not installed"}
             </span>
           </div>
+          {engineProgress && (
+            <div className="space-y-1 pt-1">
+              <div className="flex justify-between text-[11px] text-zinc-300">
+                <span className="truncate">{engineProgress.status}</span>
+                <span>{engineProgress.percent.toFixed(0)}%</span>
+              </div>
+              <div className="h-1 w-full rounded-full bg-white/10 overflow-hidden">
+                <div
+                  className="h-full bg-amber-400 transition-all"
+                  style={{ width: `${engineProgress.percent}%` }}
+                />
+              </div>
+            </div>
+          )}
           {!engine?.ytdlpInstalled && (
             <button
               onClick={handleInstallEngine}
-              disabled={installingEngine}
+              disabled={installingEngine || installingFfmpeg}
               className="mt-1 w-full rounded-lg bg-amber-500 px-3 py-1.5 font-medium text-zinc-950 hover:bg-amber-400 transition disabled:opacity-60"
             >
               {installingEngine ? "Downloading yt-dlp..." : "Install yt-dlp Now"}
+            </button>
+          )}
+          {engine && !engine.ffmpegInstalled && (
+            <button
+              onClick={handleInstallFfmpeg}
+              disabled={installingEngine || installingFfmpeg}
+              className="mt-1 w-full rounded-lg border border-amber-400/40 bg-amber-500/15 px-3 py-1.5 font-medium text-amber-200 hover:bg-amber-500/25 transition disabled:opacity-60"
+            >
+              {installingFfmpeg ? "Installing FFmpeg..." : "Install FFmpeg Now"}
             </button>
           )}
         </div>
@@ -441,6 +508,7 @@ export default function App() {
                     onClick={() => {
                       setSelectedIndex(idx);
                       setSelectedFormatId("best");
+                      void hydrateEntryFormats(idx, item);
                     }}
                     className={`shrink-0 rounded-xl px-3.5 py-2 text-xs font-medium border transition ${
                       idx === selectedIndex
@@ -907,9 +975,16 @@ export default function App() {
                     Clear Probe Cache
                   </button>
                   <button
+                    onClick={handleInstallFfmpeg}
+                    disabled={installingEngine || installingFfmpeg}
+                    className="rounded-xl border border-amber-400/40 bg-amber-500/15 px-4 py-2 text-xs font-semibold text-amber-200 hover:bg-amber-500/25 disabled:opacity-60"
+                  >
+                    {installingFfmpeg ? "Installing FFmpeg..." : engine?.ffmpegInstalled ? "Reinstall FFmpeg" : "Install FFmpeg"}
+                  </button>
+                  <button
                     onClick={handleInstallEngine}
-                    disabled={installingEngine}
-                    className="rounded-xl bg-amber-500 px-4 py-2 text-xs font-semibold text-zinc-950 hover:bg-amber-400"
+                    disabled={installingEngine || installingFfmpeg}
+                    className="rounded-xl bg-amber-500 px-4 py-2 text-xs font-semibold text-zinc-950 hover:bg-amber-400 disabled:opacity-60"
                   >
                     {installingEngine ? "Updating yt-dlp..." : "Install / Update yt-dlp"}
                   </button>
