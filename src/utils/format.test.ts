@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { formatBytes, formatDuration, formatTrimRange, isValidMediaInput } from "./format";
+import {
+  formatBytes,
+  formatDuration,
+  formatReleaseHighlights,
+  formatTrimRange,
+  isValidMediaInput,
+} from "./format";
 
 describe("format utilities", () => {
   it("formats durations cleanly", () => {
@@ -25,5 +31,14 @@ describe("format utilities", () => {
     expect(formatTrimRange("", "")).toBe("");
     expect(formatTrimRange("00:15", "01:10")).toBe("*00:15-01:10");
     expect(formatTrimRange("00:30", "")).toBe("*00:30-inf");
+  });
+
+  it("extracts concise release highlights from markdown notes", () => {
+    const md = "## What's New\n- Auto-update banner\n- Faster probing\n\nInstallers:\n* Windows x64";
+    expect(formatReleaseHighlights(md, 3)).toEqual([
+      "What's New",
+      "Auto-update banner",
+      "Faster probing",
+    ]);
   });
 });

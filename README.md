@@ -21,7 +21,8 @@
 - **1,500+ Video & Audio Sites (`yt-dlp`):** Paste URLs or search YouTube directly, choose exact video/audio qualities, trim ranges, SponsorBlock removal, metadata/cover embedding, HTTP/SOCKS5 proxy, and browser cookie reuse.
 - **10-Minute In-Memory Probe Cache:** Repeat metadata lookups return instantaneously from Rust memory (`HashMap` + TTL).
 - **100% Offline Local Converter (`FFmpeg`):** Convert local videos and audio files into `MP3`, `M4A`, `OPUS`, `FLAC`, `WAV`, or `MP4` with live progress tracking and trim timestamps — zero internet needed.
-- **Built-In `yt-dlp` Installer:** Automatically detects `yt-dlp` / `ffmpeg` on `PATH` or downloads the official verified `yt-dlp` binary cleanly into your user app-data `bin/` directory in one click.
+- **Built-In `yt-dlp` & `FFmpeg` Installers:** Automatically detects `yt-dlp` / `ffmpeg` on `PATH` or downloads verified binaries into user app-data `bin/` in one click.
+- **In-App Auto-Updater (GitHub Releases):** Automatically checks GitHub Releases on launch (and on demand in Settings), shows a "What's New" banner whenever a developer publishes a new tagged version, downloads the OS-matched installer, and launches it in-app.
 
 ## Architecture
 
@@ -32,7 +33,19 @@ flowchart LR
     CMD -->|"Streaming stdout/stderr + taskkill"| DL["downloader.rs (yt-dlp + FFmpeg)"]
     CMD -->|"Offline -progress pipe:1"| CONV["converter.rs (FFmpeg)"]
     CMD -->|"One-click binary install + PATH lookup"| ENG["engine.rs (AppLocalData/bin)"]
+    CMD -->|"GitHub Releases Check & Installer"| UPD["updater.rs (AppLocalData/updates)"]
 ```
+
+## How Developer Updates Reach Users
+
+When new features are committed, bump the version (`package.json`, `src-tauri/Cargo.toml`, `src-tauri/tauri.conf.json`) and push a `v*` tag:
+
+```bash
+git tag v1.2.0
+git push origin main --tags
+```
+
+GitHub Actions builds the new installers (`release.yml`) and publishes the GitHub Release. Existing Desktop and Android installations detect the release automatically on launch and offer an in-app 1-click update.
 
 ## Platforms & Installers
 

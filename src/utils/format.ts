@@ -39,3 +39,11 @@ export function formatTrimRange(start: string, end: string): string {
   if (!s && !e) return "";
   return `*${s || "00:00"}-${e || "inf"}`;
 }
+
+export function formatReleaseHighlights(notes: string, maxLines = 5): string[] {
+  return notes
+    .split(/\r?\n/)
+    .map((line) => line.replace(/^[\s\-*#]+/, "").trim())
+    .filter((line) => line.length > 0 && !/^installers?:?$/i.test(line))
+    .slice(0, maxLines);
+}

@@ -95,6 +95,22 @@ export interface ConvertProgressEvent {
   error: string | null;
 }
 
+export interface AppUpdateInfo {
+  currentVersion: string;
+  latestVersion: string;
+  hasUpdate: boolean;
+  releaseNotes: string;
+  releaseUrl: string;
+  assetName: string | null;
+  downloadUrl: string | null;
+  assetSize: number | null;
+}
+
+export interface AppUpdateProgress {
+  percent: number;
+  status: string;
+}
+
 export interface DesktopSettings {
   outputDir: string;
   audioFormat: "mp3" | "m4a" | "opus" | "flac" | "wav";

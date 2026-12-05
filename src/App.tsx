@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
 import {
+  ArrowUpCircle,
   AudioWaveform,
   CheckCircle2,
   Cpu,
   Download,
+  ExternalLink,
   FolderOpen,
   HardDrive,
   Loader2,
@@ -16,11 +18,25 @@ import {
   Sparkles,
   Trash2,
   Video,
+  X,
   XCircle,
 } from "lucide-react";
 import { api } from "./api/tauri";
-import type { DesktopSettings, EngineStatus, ProbeEntry, QueueItem } from "./types";
-import { formatBytes, formatDuration, formatTrimRange, isValidMediaInput } from "./utils/format";
+import type {
+  AppUpdateInfo,
+  AppUpdateProgress,
+  DesktopSettings,
+  EngineStatus,
+  ProbeEntry,
+  QueueItem,
+} from "./types";
+import {
+  formatBytes,
+  formatDuration,
+  formatReleaseHighlights,
+  formatTrimRange,
+  isValidMediaInput,
+} from "./utils/format";
 
 type Tab = "download" | "queue" | "converter" | "settings";
 
@@ -62,6 +78,12 @@ export default function App() {
   const [installingEngine, setInstallingEngine] = useState(false);
   const [installingFfmpeg, setInstallingFfmpeg] = useState(false);
   const [engineProgress, setEngineProgress] = useState<{ engine: string; percent: number; status: string } | null>(null);
+  const [appUpdate, setAppUpdate] = useState<AppUpdateInfo | null>(null);
+  const [checkingAppUpdate, setCheckingAppUpdate] = useState(false);
+  const [installingAppUpdate, setInstallingAppUpdate] = useState(false);
+  const [appUpdateProgress, setAppUpdateProgress] = useState<AppUpdateProgress | null>(null);
+  const [dismissUpdateBanner, setDismissUpdateBanner] = useState(false);
+  const [showUpdateNotes, setShowUpdateNotes] = useState(false);
 
   const [query, setQuery] = useState("");
   const [probing, setProbing] = useState(false);
@@ -102,8 +124,16 @@ export default function App() {
     let active = true;
     (async () => {
       try {
-        const status = await api.getEngineStatus();
-        if (active) setEngine(status);
+        const [engineRes, updateRes] = await Promise.allSettled([
+          api.getEngineStatus(),
+          api.checkAppUpdate(),
+        ]);
+        if (active && engineRes.status === "fulfilled") {
+          setEngine(engineRes.value);
+        }
+        if (active && updateRes.status === "fulfilled") {
+          setAppUpdate(updateRes.value);
+        }
         if (!settings.outputDir) {
           const def = await api.defaultDownloadDir();
           if (active && def) setSettings((s) => ({ ...s, outputDir: def }));
@@ -121,6 +151,7 @@ export default function App() {
     let unlistenDownload: (() => void) | undefined;
     let unlistenConvert: (() => void) | undefined;
     let unlistenEngine: (() => void) | undefined;
+    let unlistenAppUpdate: (() => void) | undefined;
     (async () => {
       try {
         unlistenDownload = await api.onDownloadProgress((ev) => {
@@ -158,6 +189,9 @@ export default function App() {
         unlistenEngine = await api.onEngineInstallProgress((ev) => {
           setEngineProgress(ev.percent >= 100 ? null : ev);
         });
+        unlistenAppUpdate = await api.onAppUpdateProgress((ev) => {
+          setAppUpdateProgress(ev.percent >= 100 ? null : ev);
+        });
       } catch {
         // Ignored outside Tauri
       }
@@ -166,6 +200,7 @@ export default function App() {
       unlistenDownload?.();
       unlistenConvert?.();
       unlistenEngine?.();
+      unlistenAppUpdate?.();
     };
   }, []);
 
@@ -204,6 +239,42 @@ export default function App() {
     } finally {
       setInstallingFfmpeg(false);
       setEngineProgress(null);
+    }
+  };
+
+  const handleCheckAppUpdate = async () => {
+    setCheckingAppUpdate(true);
+    try {
+      const info = await api.checkAppUpdate();
+      setAppUpdate(info);
+      if (info.hasUpdate) {
+        setDismissUpdateBanner(false);
+        showToast(`New version v${info.latestVersion} is available!`);
+      } else {
+        showToast(`You are on the latest version (v${info.currentVersion})`);
+      }
+    } catch (e) {
+      showToast(`Update check failed: ${String(e)}`);
+    } finally {
+      setCheckingAppUpdate(false);
+    }
+  };
+
+  const handleInstallAppUpdate = async () => {
+    if (!appUpdate) return;
+    if (!appUpdate.downloadUrl || !appUpdate.assetName) {
+      await api.openExternalUrl(appUpdate.releaseUrl);
+      return;
+    }
+    setInstallingAppUpdate(true);
+    try {
+      await api.installAppUpdate(appUpdate.downloadUrl, appUpdate.assetName);
+      showToast(`Installer started for v${appUpdate.latestVersion}`);
+    } catch (e) {
+      showToast(`Update install failed: ${String(e)}`);
+    } finally {
+      setInstallingAppUpdate(false);
+      setAppUpdateProgress(null);
     }
   };
 
@@ -354,7 +425,20 @@ export default function App() {
             </div>
             <div>
               <h1 className="text-base font-semibold tracking-tight">Media Converter</h1>
-              <p className="text-xs text-zinc-400">Desktop Studio · v1.1</p>
+              <div className="flex items-center gap-2">
+                <p className="text-xs text-zinc-400">
+                  Desktop Studio · v{appUpdate?.currentVersion ?? "1.2.0"}
+                </p>
+                {appUpdate?.hasUpdate && (
+                  <button
+                    onClick={() => setDismissUpdateBanner(false)}
+                    className="rounded-full bg-emerald-500/20 border border-emerald-400/40 px-2 py-0.5 text-[10px] font-semibold text-emerald-300 hover:bg-emerald-500/30 transition"
+                    title="Show available app update"
+                  >
+                    v{appUpdate.latestVersion}
+                  </button>
+                )}
+              </div>
             </div>
           </div>
 
@@ -452,6 +536,99 @@ export default function App() {
         {toast && (
           <div className="fixed bottom-5 right-5 z-50 glass-panel rounded-xl px-4 py-2.5 text-sm text-amber-200 border border-amber-400/30">
             {toast}
+          </div>
+        )}
+
+        {appUpdate?.hasUpdate && !dismissUpdateBanner && (
+          <div className="mx-auto max-w-4xl glass-panel rounded-2xl p-4 border border-emerald-400/30 bg-emerald-500/10 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-500/20 text-emerald-300 border border-emerald-400/30">
+                  <ArrowUpCircle className="h-5 w-5" />
+                </div>
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-sm font-semibold text-zinc-100">
+                      Update Available: v{appUpdate.latestVersion}
+                    </span>
+                    <span className="rounded-full bg-white/10 px-2 py-0.5 text-[11px] text-zinc-300">
+                      Current v{appUpdate.currentVersion}
+                    </span>
+                    {appUpdate.assetSize ? (
+                      <span className="text-xs text-zinc-400">
+                        · {formatBytes(appUpdate.assetSize)}
+                      </span>
+                    ) : null}
+                  </div>
+                  <p className="text-xs text-zinc-300 mt-0.5">
+                    New desktop features & fixes from GitHub Releases are ready to install.
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {appUpdate.releaseNotes && (
+                  <button
+                    onClick={() => setShowUpdateNotes((v) => !v)}
+                    className="rounded-xl glass-card px-3 py-1.5 text-xs text-zinc-200 hover:bg-white/10 transition"
+                  >
+                    {showUpdateNotes ? "Hide Notes" : "What's New"}
+                  </button>
+                )}
+                <button
+                  onClick={() => api.openExternalUrl(appUpdate.releaseUrl)}
+                  className="rounded-xl glass-card px-3 py-1.5 text-xs text-zinc-200 hover:bg-white/10 transition flex items-center gap-1.5"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" /> GitHub
+                </button>
+                <button
+                  onClick={handleInstallAppUpdate}
+                  disabled={installingAppUpdate}
+                  className="rounded-xl bg-emerald-500 px-3.5 py-1.5 text-xs font-semibold text-zinc-950 hover:bg-emerald-400 transition disabled:opacity-60 flex items-center gap-1.5"
+                >
+                  {installingAppUpdate ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Download className="h-3.5 w-3.5" />
+                  )}
+                  {installingAppUpdate
+                    ? "Downloading..."
+                    : appUpdate.downloadUrl
+                      ? "Install Update"
+                      : "Download Release"}
+                </button>
+                <button
+                  onClick={() => setDismissUpdateBanner(true)}
+                  className="rounded-lg p-1.5 text-zinc-400 hover:bg-white/10 hover:text-zinc-100 transition"
+                  title="Dismiss update notice"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+
+            {appUpdateProgress && (
+              <div className="space-y-1">
+                <div className="flex justify-between text-xs text-emerald-200">
+                  <span>{appUpdateProgress.status}</span>
+                  <span>{appUpdateProgress.percent.toFixed(0)}%</span>
+                </div>
+                <div className="h-1.5 w-full rounded-full bg-white/10 overflow-hidden">
+                  <div
+                    className="h-full bg-emerald-400 transition-all"
+                    style={{ width: `${appUpdateProgress.percent}%` }}
+                  />
+                </div>
+              </div>
+            )}
+
+            {showUpdateNotes && appUpdate.releaseNotes && (
+              <ul className="rounded-xl bg-black/25 border border-white/10 p-3 space-y-1 text-xs text-zinc-300">
+                {formatReleaseHighlights(appUpdate.releaseNotes).map((line, i) => (
+                  <li key={i}>• {line}</li>
+                ))}
+              </ul>
+            )}
           </div>
         )}
 
@@ -988,6 +1165,46 @@ export default function App() {
                   >
                     {installingEngine ? "Updating yt-dlp..." : "Install / Update yt-dlp"}
                   </button>
+                </div>
+              </div>
+            </div>
+
+            {/* App Updates & GitHub Releases */}
+            <div className="glass-panel rounded-2xl p-6 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h3 className="text-base font-semibold flex items-center gap-2">
+                    <ArrowUpCircle className="h-4 w-4 text-emerald-400" />
+                    Application Updates (GitHub Releases)
+                  </h3>
+                  <p className="text-xs text-zinc-400 mt-0.5">
+                    Installed version <span className="text-zinc-200 font-medium">v{appUpdate?.currentVersion ?? "1.2.0"}</span>
+                    {appUpdate
+                      ? appUpdate.hasUpdate
+                        ? ` · New release v${appUpdate.latestVersion} available`
+                        : ` · Up to date with v${appUpdate.latestVersion}`
+                      : " · Automatic check runs on startup"}
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    onClick={handleCheckAppUpdate}
+                    disabled={checkingAppUpdate || installingAppUpdate}
+                    className="rounded-xl glass-card px-3.5 py-2 text-xs font-medium hover:bg-white/10 disabled:opacity-60 flex items-center gap-1.5"
+                  >
+                    <RefreshCw className={`h-3.5 w-3.5 ${checkingAppUpdate ? "animate-spin" : ""}`} />
+                    {checkingAppUpdate ? "Checking..." : "Check for App Updates"}
+                  </button>
+                  {appUpdate?.hasUpdate && (
+                    <button
+                      onClick={handleInstallAppUpdate}
+                      disabled={installingAppUpdate}
+                      className="rounded-xl bg-emerald-500 px-4 py-2 text-xs font-semibold text-zinc-950 hover:bg-emerald-400 disabled:opacity-60 flex items-center gap-1.5"
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      {installingAppUpdate ? "Installing..." : `Install v${appUpdate.latestVersion}`}
+                    </button>
+                  )}
                 </div>
               </div>
             </div>

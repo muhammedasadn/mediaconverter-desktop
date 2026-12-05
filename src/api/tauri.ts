@@ -1,8 +1,10 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
-import { openPath, revealItemInDir } from "@tauri-apps/plugin-opener";
+import { openPath, openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
 import type {
+  AppUpdateInfo,
+  AppUpdateProgress,
   ConvertProgressEvent,
   ConvertRequest,
   DownloadProgressEvent,
@@ -18,6 +20,9 @@ export const api = {
   installFfmpegEngine: () => invoke<string>("install_ffmpeg_engine"),
   defaultDownloadDir: () => invoke<string>("default_download_dir"),
   clearProbeCache: () => invoke<void>("clear_probe_cache"),
+  checkAppUpdate: () => invoke<AppUpdateInfo>("check_app_update"),
+  installAppUpdate: (downloadUrl: string, assetName: string) =>
+    invoke<string>("install_app_update", { downloadUrl, assetName }),
 
   probeMedia: (
     query: string,
@@ -61,6 +66,7 @@ export const api = {
 
   openSavedFile: (path: string) => openPath(path),
   revealInFolder: (path: string) => revealItemInDir(path),
+  openExternalUrl: (url: string) => openUrl(url),
 
   onDownloadProgress: (cb: (event: DownloadProgressEvent) => void): Promise<UnlistenFn> =>
     listen<DownloadProgressEvent>("download-progress", (e) => cb(e.payload)),
@@ -70,4 +76,7 @@ export const api = {
 
   onEngineInstallProgress: (cb: (event: EngineInstallProgress) => void): Promise<UnlistenFn> =>
     listen<EngineInstallProgress>("engine-install-progress", (e) => cb(e.payload)),
+
+  onAppUpdateProgress: (cb: (event: AppUpdateProgress) => void): Promise<UnlistenFn> =>
+    listen<AppUpdateProgress>("app-update-progress", (e) => cb(e.payload)),
 };

@@ -27,13 +27,13 @@ pub struct EngineInstallProgress {
     pub status: String,
 }
 
-fn shared_client() -> Result<&'static reqwest::Client, String> {
+pub(crate) fn shared_client() -> Result<&'static reqwest::Client, String> {
     static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
     if let Some(c) = CLIENT.get() {
         return Ok(c);
     }
     let built = reqwest::Client::builder()
-        .user_agent("MediaConverter-Desktop/1.1")
+        .user_agent("MediaConverter-Desktop/1.2")
         .connect_timeout(Duration::from_secs(15))
         .pool_max_idle_per_host(4)
         .tcp_nodelay(true)

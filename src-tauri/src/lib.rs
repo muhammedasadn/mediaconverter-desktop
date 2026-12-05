@@ -2,12 +2,14 @@ mod converter;
 mod downloader;
 mod engine;
 mod probe;
+mod updater;
 
 use converter::ConvertRequest;
 use downloader::DownloadRequest;
 use engine::EngineStatus;
 use probe::ProbeEntry;
 use tauri::{AppHandle, Manager};
+use updater::AppUpdateInfo;
 
 #[tauri::command]
 async fn get_engine_status(app: AppHandle) -> Result<EngineStatus, String> {
@@ -67,6 +69,20 @@ fn default_download_dir(app: AppHandle) -> Result<String, String> {
     Ok(dir.to_string_lossy().to_string())
 }
 
+#[tauri::command]
+async fn check_app_update() -> Result<AppUpdateInfo, String> {
+    updater::check_for_update().await
+}
+
+#[tauri::command]
+async fn install_app_update(
+    app: AppHandle,
+    download_url: String,
+    asset_name: String,
+) -> Result<String, String> {
+    updater::download_and_install_update(&app, &download_url, &asset_name).await
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -82,6 +98,8 @@ pub fn run() {
             cancel_download_task,
             convert_media_file,
             default_download_dir,
+            check_app_update,
+            install_app_update,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Media Converter Desktop");
