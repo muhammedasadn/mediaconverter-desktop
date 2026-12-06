@@ -47,6 +47,8 @@ git push origin main --tags
 
 GitHub Actions builds the new installers (`release.yml`) and publishes the GitHub Release. Existing Desktop and Android installations detect the release automatically on launch and offer an in-app 1-click update.
 
+For code signing setup (removing Windows SmartScreen / macOS Gatekeeper prompts), see [SIGNING.md](SIGNING.md).
+
 ## Platforms & Installers
 
 Automated GitHub Actions releases package native installers when pushing a `v*` tag:

@@ -27,6 +27,17 @@
   "bundle": {
     "active": true,
     "targets": "all",
+    "publisher": "muhammedasadn",
+    "homepage": "https://github.com/muhammedasadn/mediaconverter-desktop",
+    "license": "GPL-3.0-or-later",
+    "category": "Utility",
+    "shortDescription": "Fast cross-platform media downloader and offline converter",
+    "longDescription": "Lightweight Tauri v2 desktop media downloader for 1,500+ sites with an integrated 100% offline FFmpeg audio and video converter.",
+    "windows": {
+      "digestAlgorithm": "sha256",
+      "timestampUrl": "http://timestamp.digicert.com",
+      "tsp": true
+    },
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
