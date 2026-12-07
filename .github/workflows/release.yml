@@ -51,41 +51,101 @@ jobs:
       - name: Install npm dependencies
         run: npm install
 
-      - name: Configure Windows Authenticode signing (when secret is present)
+      - name: Configure Windows code signing (Artifact Signing or PFX when secrets exist)
         id: win-sign
         if: matrix.platform == 'windows-latest'
         shell: pwsh
         env:
+          AZURE_SIGNING_ENDPOINT: ${{ secrets.AZURE_SIGNING_ENDPOINT }}
+          AZURE_SIGNING_ACCOUNT: ${{ secrets.AZURE_SIGNING_ACCOUNT }}
+          AZURE_SIGNING_PROFILE: ${{ secrets.AZURE_SIGNING_PROFILE }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
           WINDOWS_CERTIFICATE_BASE64: ${{ secrets.WINDOWS_CERTIFICATE_BASE64 }}
           WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
         run: |
-          if ([string]::IsNullOrWhiteSpace($env:WINDOWS_CERTIFICATE_BASE64)) {
-            Write-Output "config_arg=" >> $env:GITHUB_OUTPUT
-            Write-Host "WINDOWS_CERTIFICATE_BASE64 not set; building unsigned Windows installers."
+          $signCfg = Join-Path $env:RUNNER_TEMP "tauri-win-sign.json"
+
+          if (
+            -not [string]::IsNullOrWhiteSpace($env:AZURE_SIGNING_ENDPOINT) -and
+            -not [string]::IsNullOrWhiteSpace($env:AZURE_SIGNING_ACCOUNT) -and
+            -not [string]::IsNullOrWhiteSpace($env:AZURE_SIGNING_PROFILE) -and
+            -not [string]::IsNullOrWhiteSpace($env:AZURE_TENANT_ID) -and
+            -not [string]::IsNullOrWhiteSpace($env:AZURE_CLIENT_ID) -and
+            -not [string]::IsNullOrWhiteSpace($env:AZURE_CLIENT_SECRET)
+          ) {
+            Write-Host "Installing Microsoft sign tool for Azure Artifact Signing..."
+            dotnet tool install -g --prerelease sign
+            if ($LASTEXITCODE -ne 0) { throw "Failed to install Microsoft sign CLI" }
+            $dotnetTools = Join-Path $HOME ".dotnet/tools"
+            if (Test-Path $dotnetTools) {
+              Add-Content -Path $env:GITHUB_PATH -Value $dotnetTools
+            }
+            $signExe = if (Test-Path (Join-Path $dotnetTools "sign.exe")) {
+              Join-Path $dotnetTools "sign.exe"
+            } else {
+              "sign"
+            }
+            @{
+              bundle = @{
+                windows = @{
+                  signCommand = @{
+                    cmd = $signExe
+                    args = @(
+                      "code",
+                      "artifact-signing",
+                      "--timestamp-url",
+                      "http://timestamp.acs.microsoft.com",
+                      "--artifact-signing-endpoint",
+                      $env:AZURE_SIGNING_ENDPOINT,
+                      "--artifact-signing-account",
+                      $env:AZURE_SIGNING_ACCOUNT,
+                      "--artifact-signing-certificate-profile",
+                      $env:AZURE_SIGNING_PROFILE,
+                      "%1"
+                    )
+                  }
+                }
+              }
+            } | ConvertTo-Json -Depth 6 | Set-Content -Path $signCfg -Encoding UTF8
+            Write-Output "signing_enabled=true" >> $env:GITHUB_OUTPUT
+            Write-Output "config_arg=--config $signCfg" >> $env:GITHUB_OUTPUT
             exit 0
           }
-          $certPath = Join-Path $env:RUNNER_TEMP "windows-signing.pfx"
-          [IO.File]::WriteAllBytes($certPath, [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE_BASE64))
-          $securePwd = ConvertTo-SecureString -String $env:WINDOWS_CERTIFICATE_PASSWORD -Force -AsPlainText
-          $imported = Import-PfxCertificate -FilePath $certPath -CertStoreLocation Cert:\CurrentUser\My -Password $securePwd
-          $thumb = $imported.Thumbprint
-          $signCfg = Join-Path $env:RUNNER_TEMP "tauri-win-sign.json"
-          @{
-            bundle = @{
-              windows = @{
-                certificateThumbprint = $thumb
-                digestAlgorithm = "sha256"
-                timestampUrl = "http://timestamp.digicert.com"
-                tsp = $true
+
+          if (-not [string]::IsNullOrWhiteSpace($env:WINDOWS_CERTIFICATE_BASE64)) {
+            $certPath = Join-Path $env:RUNNER_TEMP "windows-signing.pfx"
+            [IO.File]::WriteAllBytes($certPath, [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE_BASE64))
+            $securePwd = ConvertTo-SecureString -String $env:WINDOWS_CERTIFICATE_PASSWORD -Force -AsPlainText
+            $imported = Import-PfxCertificate -FilePath $certPath -CertStoreLocation Cert:\CurrentUser\My -Password $securePwd
+            $thumb = $imported.Thumbprint
+            @{
+              bundle = @{
+                windows = @{
+                  certificateThumbprint = $thumb
+                  digestAlgorithm = "sha256"
+                  timestampUrl = "http://timestamp.digicert.com"
+                  tsp = $true
+                }
               }
-            }
-          } | ConvertTo-Json -Depth 4 | Set-Content -Path $signCfg -Encoding UTF8
-          Write-Output "config_arg=--config $signCfg" >> $env:GITHUB_OUTPUT
+            } | ConvertTo-Json -Depth 4 | Set-Content -Path $signCfg -Encoding UTF8
+            Write-Output "signing_enabled=true" >> $env:GITHUB_OUTPUT
+            Write-Output "config_arg=--config $signCfg" >> $env:GITHUB_OUTPUT
+            exit 0
+          }
+
+          Write-Output "signing_enabled=false" >> $env:GITHUB_OUTPUT
+          Write-Output "config_arg=" >> $env:GITHUB_OUTPUT
+          Write-Host "No Windows signing secrets configured; building unsigned community installers."
 
       - name: Build and publish Tauri installers
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
@@ -103,10 +163,25 @@ jobs:
 
             Open **Settings -> Install / Update yt-dlp** on first launch if `yt-dlp` is not already on your `PATH`.
 
-            > **Note on Windows SmartScreen / macOS Gatekeeper:** Until an Authenticode / Apple Developer signing certificate is added to GitHub Secrets (see [SIGNING.md](https://github.com/muhammedasadn/mediaconverter-desktop/blob/main/SIGNING.md)), unsigned community installers may prompt OS unknown-publisher warnings on first launch.
+            > **Note on Windows SmartScreen / macOS Gatekeeper:** Until an Authenticode / Azure Artifact Signing / Apple Developer certificate is added to GitHub Secrets (see [SIGNING.md](https://github.com/muhammedasadn/mediaconverter-desktop/blob/main/SIGNING.md)), unsigned community installers prompt SmartScreen (`More info` -> `Run anyway`).
           releaseDraft: false
           prerelease: false
           args: ${{ matrix.args }} ${{ steps.win-sign.outputs.config_arg }}
+
+      - name: Verify signed Windows installers
+        if: matrix.platform == 'windows-latest' && steps.win-sign.outputs.signing_enabled == 'true'
+        shell: pwsh
+        run: |
+          $artifacts = Get-ChildItem -Recurse "src-tauri/target" -Include "*.exe","*.msi" |
+            Where-Object { $_.FullName -match '\\bundle\\(nsis|msi)\\' }
+          if (-not $artifacts) { throw "No built Windows bundle artifacts found to verify." }
+          foreach ($file in $artifacts) {
+            $sig = Get-AuthenticodeSignature $file.FullName
+            Write-Host "$($file.Name): $($sig.Status) ($($sig.SignerCertificate.Subject))"
+            if ($sig.Status -ne "Valid") {
+              throw "Signature verification failed for $($file.FullName): $($sig.StatusMessage)"
+            }
+          }
 
       - name: Clean up temporary Windows signing files
         if: always() && matrix.platform == 'windows-latest'
