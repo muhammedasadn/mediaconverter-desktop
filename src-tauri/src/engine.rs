@@ -33,7 +33,7 @@ pub(crate) fn shared_client() -> Result<&'static reqwest::Client, String> {
         return Ok(c);
     }
     let built = reqwest::Client::builder()
-        .user_agent("MediaConverter-Desktop/1.2")
+        .user_agent("MediaConverter-Desktop/1.3")
         .connect_timeout(Duration::from_secs(15))
         .pool_max_idle_per_host(4)
         .tcp_nodelay(true)
@@ -380,13 +380,18 @@ fn extract_ffmpeg_zip(archive_path: &Path, out_dir: &Path) -> Result<(), String>
 
 pub fn validate_http_url(url: &str) -> Result<(), String> {
     let trimmed = url.trim();
-    if trimmed.starts_with("https://") || trimmed.starts_with("http://") {
-        if trimmed.contains('\n') || trimmed.contains('\r') || trimmed.contains('\0') {
-            return Err("Invalid control characters in URL".to_string());
-        }
-        return Ok(());
+    let rest = trimmed
+        .strip_prefix("https://")
+        .or_else(|| trimmed.strip_prefix("http://"))
+        .ok_or_else(|| "Only http:// and https:// URLs are supported".to_string())?;
+    if trimmed.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return Err("Invalid whitespace or control characters in URL".to_string());
     }
-    Err("Only http:// and https:// URLs are supported".to_string())
+    let host = rest.split(['/', '?', '#']).next().unwrap_or("");
+    if host.is_empty() {
+        return Err("URL must include a hostname".to_string());
+    }
+    Ok(())
 }
 
 pub fn validate_proxy_url(proxy: &str) -> Result<(), String> {

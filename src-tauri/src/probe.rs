@@ -38,6 +38,8 @@ pub struct ProbeEntry {
     pub thumbnail: Option<String>,
     pub duration_seconds: u64,
     pub formats: Vec<MediaFormatItem>,
+    pub media_type: String,
+    pub image_urls: Vec<String>,
 }
 
 fn cache() -> &'static Mutex<HashMap<String, (Instant, Vec<ProbeEntry>)>> {
@@ -128,6 +130,22 @@ pub async fn probe_input(
 
     if !output.status.success() {
         let err = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        if is_url && crate::instagram::is_image_only_error(trimmed, &err) {
+            let ig_results =
+                crate::instagram::probe_instagram(app, trimmed, proxy_url, browser_cookies).await?;
+            let mut guard = cache().lock().await;
+            if guard.len() >= CACHE_MAX {
+                if let Some(oldest_key) = guard
+                    .iter()
+                    .min_by_key(|(_, (t, _))| *t)
+                    .map(|(k, _)| k.clone())
+                {
+                    guard.remove(&oldest_key);
+                }
+            }
+            guard.insert(target, (Instant::now(), ig_results.clone()));
+            return Ok(ig_results);
+        }
         return Err(if err.is_empty() {
             "Could not extract media metadata".to_string()
         } else {
@@ -294,5 +312,7 @@ fn parse_single(fallback_url: &str, obj: &serde_json::Value) -> Option<ProbeEntr
         thumbnail,
         duration_seconds,
         formats,
+        media_type: "video".to_string(),
+        image_urls: Vec::new(),
     })
 }

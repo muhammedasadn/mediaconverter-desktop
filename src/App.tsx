@@ -111,6 +111,7 @@ export default function App() {
   const [toast, setToast] = useState<string | null>(null);
 
   const selectedEntry = results[selectedIndex] ?? null;
+  const isImagePost = (selectedEntry?.imageUrls?.length ?? 0) > 0;
 
   useEffect(() => {
     localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
@@ -279,7 +280,7 @@ export default function App() {
   };
 
   const hydrateEntryFormats = async (idx: number, entry: ProbeEntry) => {
-    if (entry.formats.length > 0) return;
+    if (entry.formats.length > 0 || (entry.imageUrls?.length ?? 0) > 0) return;
     try {
       const detailed = await api.probeMedia(
         entry.url,
@@ -314,7 +315,7 @@ export default function App() {
       setResults(data);
       setSelectedIndex(0);
       setSelectedFormatId("best");
-      if (data[0]?.formats.length === 0) {
+      if (data[0]?.formats.length === 0 && (data[0]?.imageUrls?.length ?? 0) === 0) {
         void hydrateEntryFormats(0, data[0]);
       }
     } catch (e) {
@@ -328,9 +329,15 @@ export default function App() {
     if (!selectedEntry) return;
     const outDir = settings.outputDir || (await api.defaultDownloadDir());
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-    const label = audioOnly
-      ? `Audio (${settings.audioFormat.toUpperCase()})`
-      : selectedEntry.formats.find((f) => f.formatId === selectedFormatId)?.label ?? "Best Quality";
+    const imageUrls = selectedEntry.imageUrls ?? [];
+    const label =
+      imageUrls.length > 1
+        ? `Photos (${imageUrls.length} images)`
+        : imageUrls.length === 1
+          ? "Photo (Instagram)"
+          : audioOnly
+            ? `Audio (${settings.audioFormat.toUpperCase()})`
+            : selectedEntry.formats.find((f) => f.formatId === selectedFormatId)?.label ?? "Best Quality";
 
     const newItem: QueueItem = {
       id,
@@ -364,6 +371,7 @@ export default function App() {
         trimRange: formatTrimRange(trimStart, trimEnd),
         proxyUrl: settings.proxyUrl,
         browserCookies: settings.browserCookies,
+        imageUrls: imageUrls.length > 0 ? imageUrls : undefined,
       });
     } catch (e) {
       setQueue((prev) =>
@@ -427,7 +435,7 @@ export default function App() {
               <h1 className="text-base font-semibold tracking-tight">Media Converter</h1>
               <div className="flex items-center gap-2">
                 <p className="text-xs text-zinc-400">
-                  Desktop Studio · v{appUpdate?.currentVersion ?? "1.2.0"}
+                  Desktop Studio · v{appUpdate?.currentVersion ?? "1.3.0"}
                 </p>
                 {appUpdate?.hasUpdate && (
                   <button
@@ -716,102 +724,153 @@ export default function App() {
                   <div className="flex-1 space-y-2">
                     <h3 className="text-lg font-semibold leading-snug">{selectedEntry.title}</h3>
                     <p className="text-sm text-zinc-400">
-                      {selectedEntry.uploader || "Direct media"} · Duration:{" "}
-                      {formatDuration(selectedEntry.durationSeconds)}
+                      {isImagePost
+                        ? `${selectedEntry.uploader ? `@${selectedEntry.uploader} · ` : ""}${
+                            (selectedEntry.imageUrls?.length ?? 0) > 1
+                              ? `Carousel · ${selectedEntry.imageUrls?.length} photos`
+                              : "Instagram Photo"
+                          }`
+                        : `${selectedEntry.uploader || "Direct media"} · Duration: ${formatDuration(selectedEntry.durationSeconds)}`}
                     </p>
-                    <div className="flex flex-wrap gap-2 pt-2">
+                    {!isImagePost && (
+                      <div className="flex flex-wrap gap-2 pt-2">
+                        <button
+                          onClick={() => {
+                            setAudioOnly(false);
+                            setSelectedFormatId("best");
+                          }}
+                          className={`rounded-xl px-3.5 py-1.5 text-xs font-medium border transition ${
+                            !audioOnly
+                              ? "bg-amber-500 text-zinc-950 border-amber-400"
+                              : "glass-card text-zinc-300"
+                          }`}
+                        >
+                          Video + Audio
+                        </button>
+                        <button
+                          onClick={() => {
+                            setAudioOnly(true);
+                            setSelectedFormatId("best");
+                          }}
+                          className={`rounded-xl px-3.5 py-1.5 text-xs font-medium border transition ${
+                            audioOnly
+                              ? "bg-amber-500 text-zinc-950 border-amber-400"
+                              : "glass-card text-zinc-300"
+                          }`}
+                        >
+                          Audio Only ({settings.audioFormat.toUpperCase()})
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {isImagePost ? (
+                  <div className="space-y-4">
+                    <label className="text-xs font-medium uppercase tracking-wider text-zinc-400">
+                      Detected Photos ({selectedEntry.imageUrls?.length ?? 0})
+                    </label>
+                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3 max-h-64 overflow-y-auto pr-1">
+                      {(selectedEntry.imageUrls ?? []).map((imgUrl, i) => (
+                        <div
+                          key={imgUrl}
+                          className="relative overflow-hidden rounded-xl border border-white/10 bg-white/5 aspect-square"
+                        >
+                          <img
+                            src={imgUrl}
+                            alt={`Photo ${i + 1}`}
+                            className="h-full w-full object-cover"
+                            loading="lazy"
+                          />
+                          <span className="absolute bottom-1.5 right-1.5 rounded-md bg-black/70 px-1.5 py-0.5 text-[10px] font-medium text-zinc-200">
+                            #{i + 1}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                    <div className="flex items-center justify-between gap-4 pt-2 border-t border-white/10">
+                      <span className="text-xs text-zinc-400">
+                        Downloads original high-resolution photos directly in parallel (HTTPS CDN verified).
+                      </span>
                       <button
-                        onClick={() => {
-                          setAudioOnly(false);
-                          setSelectedFormatId("best");
-                        }}
-                        className={`rounded-xl px-3.5 py-1.5 text-xs font-medium border transition ${
-                          !audioOnly
-                            ? "bg-amber-500 text-zinc-950 border-amber-400"
-                            : "glass-card text-zinc-300"
-                        }`}
+                        onClick={handleStartDownload}
+                        className="flex shrink-0 items-center justify-center gap-2 rounded-xl bg-amber-500 px-6 py-3 text-sm font-semibold text-zinc-950 hover:bg-amber-400 active:scale-95 transition"
                       >
-                        Video + Audio
-                      </button>
-                      <button
-                        onClick={() => {
-                          setAudioOnly(true);
-                          setSelectedFormatId("best");
-                        }}
-                        className={`rounded-xl px-3.5 py-1.5 text-xs font-medium border transition ${
-                          audioOnly
-                            ? "bg-amber-500 text-zinc-950 border-amber-400"
-                            : "glass-card text-zinc-300"
-                        }`}
-                      >
-                        Audio Only ({settings.audioFormat.toUpperCase()})
+                        <Download className="h-4 w-4" />
+                        <span>
+                          {(selectedEntry.imageUrls?.length ?? 0) > 1
+                            ? `Download All ${selectedEntry.imageUrls?.length} Photos`
+                            : "Download Photo"}
+                        </span>
                       </button>
                     </div>
                   </div>
-                </div>
+                ) : (
+                  <>
+                    {/* Format Ladder */}
+                    <div className="space-y-2">
+                      <label className="text-xs font-medium uppercase tracking-wider text-zinc-400">
+                        Quality & Format
+                      </label>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 max-h-52 overflow-y-auto pr-1">
+                        <button
+                          onClick={() => setSelectedFormatId("best")}
+                          className={`text-left rounded-xl p-3 border transition ${
+                            selectedFormatId === "best"
+                              ? "bg-amber-500/15 border-amber-400/50 text-amber-200"
+                              : "glass-card hover:bg-white/10"
+                          }`}
+                        >
+                          <div className="text-sm font-semibold">Best Available</div>
+                          <div className="text-xs text-zinc-400">Auto-select highest stream</div>
+                        </button>
+                        {visibleFormats.map((fmt) => (
+                          <button
+                            key={fmt.formatId}
+                            onClick={() => setSelectedFormatId(fmt.formatId)}
+                            className={`text-left rounded-xl p-3 border transition ${
+                              selectedFormatId === fmt.formatId
+                                ? "bg-amber-500/15 border-amber-400/50 text-amber-200"
+                                : "glass-card hover:bg-white/10"
+                            }`}
+                          >
+                            <div className="text-sm font-medium truncate">{fmt.label}</div>
+                            <div className="text-xs text-zinc-400">
+                              {formatBytes(fmt.filesizeBytes)} · id: {fmt.formatId}
+                            </div>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
 
-                {/* Format Ladder */}
-                <div className="space-y-2">
-                  <label className="text-xs font-medium uppercase tracking-wider text-zinc-400">
-                    Quality & Format
-                  </label>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 max-h-52 overflow-y-auto pr-1">
-                    <button
-                      onClick={() => setSelectedFormatId("best")}
-                      className={`text-left rounded-xl p-3 border transition ${
-                        selectedFormatId === "best"
-                          ? "bg-amber-500/15 border-amber-400/50 text-amber-200"
-                          : "glass-card hover:bg-white/10"
-                      }`}
-                    >
-                      <div className="text-sm font-semibold">Best Available</div>
-                      <div className="text-xs text-zinc-400">Auto-select highest stream</div>
-                    </button>
-                    {visibleFormats.map((fmt) => (
+                    {/* Optional Trim + Action */}
+                    <div className="flex flex-col sm:flex-row items-stretch sm:items-end justify-between gap-4 pt-2 border-t border-white/10">
+                      <div className="flex items-center gap-2.5">
+                        <Scissors className="h-4 w-4 text-zinc-400" />
+                        <input
+                          value={trimStart}
+                          onChange={(e) => setTrimStart(e.target.value)}
+                          placeholder="Start (e.g. 00:15)"
+                          className="w-32 rounded-xl glass-card px-3 py-2 text-xs outline-none focus:border-amber-400/50"
+                        />
+                        <span className="text-zinc-500 text-xs">to</span>
+                        <input
+                          value={trimEnd}
+                          onChange={(e) => setTrimEnd(e.target.value)}
+                          placeholder="End (e.g. 01:30)"
+                          className="w-32 rounded-xl glass-card px-3 py-2 text-xs outline-none focus:border-amber-400/50"
+                        />
+                      </div>
                       <button
-                        key={fmt.formatId}
-                        onClick={() => setSelectedFormatId(fmt.formatId)}
-                        className={`text-left rounded-xl p-3 border transition ${
-                          selectedFormatId === fmt.formatId
-                            ? "bg-amber-500/15 border-amber-400/50 text-amber-200"
-                            : "glass-card hover:bg-white/10"
-                        }`}
+                        onClick={handleStartDownload}
+                        className="flex items-center justify-center gap-2 rounded-xl bg-amber-500 px-6 py-3 text-sm font-semibold text-zinc-950 hover:bg-amber-400 active:scale-95 transition"
                       >
-                        <div className="text-sm font-medium truncate">{fmt.label}</div>
-                        <div className="text-xs text-zinc-400">
-                          {formatBytes(fmt.filesizeBytes)} · id: {fmt.formatId}
-                        </div>
+                        <Download className="h-4 w-4" />
+                        <span>Download Now</span>
                       </button>
-                    ))}
-                  </div>
-                </div>
-
-                {/* Optional Trim + Action */}
-                <div className="flex flex-col sm:flex-row items-stretch sm:items-end justify-between gap-4 pt-2 border-t border-white/10">
-                  <div className="flex items-center gap-2.5">
-                    <Scissors className="h-4 w-4 text-zinc-400" />
-                    <input
-                      value={trimStart}
-                      onChange={(e) => setTrimStart(e.target.value)}
-                      placeholder="Start (e.g. 00:15)"
-                      className="w-32 rounded-xl glass-card px-3 py-2 text-xs outline-none focus:border-amber-400/50"
-                    />
-                    <span className="text-zinc-500 text-xs">to</span>
-                    <input
-                      value={trimEnd}
-                      onChange={(e) => setTrimEnd(e.target.value)}
-                      placeholder="End (e.g. 01:30)"
-                      className="w-32 rounded-xl glass-card px-3 py-2 text-xs outline-none focus:border-amber-400/50"
-                    />
-                  </div>
-                  <button
-                    onClick={handleStartDownload}
-                    className="flex items-center justify-center gap-2 rounded-xl bg-amber-500 px-6 py-3 text-sm font-semibold text-zinc-950 hover:bg-amber-400 active:scale-95 transition"
-                  >
-                    <Download className="h-4 w-4" />
-                    <span>Download Now</span>
-                  </button>
-                </div>
+                    </div>
+                  </>
+                )}
               </div>
             )}
           </div>
@@ -1178,7 +1237,7 @@ export default function App() {
                     Application Updates (GitHub Releases)
                   </h3>
                   <p className="text-xs text-zinc-400 mt-0.5">
-                    Installed version <span className="text-zinc-200 font-medium">v{appUpdate?.currentVersion ?? "1.2.0"}</span>
+                    Installed version <span className="text-zinc-200 font-medium">v{appUpdate?.currentVersion ?? "1.3.0"}</span>
                     {appUpdate
                       ? appUpdate.hasUpdate
                         ? ` · New release v${appUpdate.latestVersion} available`

@@ -34,6 +34,8 @@ export interface ProbeEntry {
   thumbnail: string | null;
   durationSeconds: number;
   formats: MediaFormatItem[];
+  mediaType?: "video" | "image" | "carousel";
+  imageUrls?: string[];
 }
 
 export interface DownloadRequest {
@@ -49,6 +51,7 @@ export interface DownloadRequest {
   trimRange: string;
   proxyUrl: string;
   browserCookies: string;
+  imageUrls?: string[];
 }
 
 export interface DownloadProgressEvent {

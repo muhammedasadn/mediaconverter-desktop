@@ -28,6 +28,8 @@ pub struct DownloadRequest {
     pub trim_range: String,
     pub proxy_url: String,
     pub browser_cookies: String,
+    #[serde(default)]
+    pub image_urls: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -81,6 +83,10 @@ async fn kill_pid(pid: u32) {
 pub async fn start_download(app: AppHandle, req: DownloadRequest) -> Result<(), String> {
     validate_http_url(&req.url)?;
     validate_proxy_url(&req.proxy_url)?;
+
+    if !req.image_urls.is_empty() {
+        return crate::instagram::download_images(app, &req).await;
+    }
 
     let ytdlp = find_binary(&app, "yt-dlp")
         .ok_or_else(|| "yt-dlp binary is missing. Install engine in Settings.".to_string())?;

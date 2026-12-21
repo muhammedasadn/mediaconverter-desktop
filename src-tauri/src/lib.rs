@@ -1,6 +1,7 @@
 mod converter;
 mod downloader;
 mod engine;
+mod instagram;
 mod probe;
 mod updater;
 
